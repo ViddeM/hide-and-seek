@@ -80,7 +80,8 @@ fn main() {
             .layer(axum::middleware::from_fn(
                 api::middleware::logging::log_middleware,
             ))
-            .layer(axum::Extension(pool));
+            .layer(axum::Extension(pool))
+            .layer(axum::extract::DefaultBodyLimit::max(64 * 1024 * 1024));
 
         Ok(router)
     });

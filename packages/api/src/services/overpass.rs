@@ -80,12 +80,10 @@ fn thin_segment(seg: Vec<Point>, max_pts: usize) -> Vec<Point> {
 
 /// Geometry limits per route: (max_segments_per_route, max_pts_per_segment).
 /// There is no route count cap — all matching routes are returned.
-fn geometry_limits(size: MapSize) -> (usize, usize) {
-    match size {
-        MapSize::Small  => (60, 30),
-        MapSize::Medium => (40, 20),
-        MapSize::Large  => (20, 12),
-    }
+/// max_pts is a safety valve only; OSM rail geometry must be preserved to
+/// avoid straight-line shortcuts across coastal water.
+fn geometry_limits(_size: MapSize) -> (usize, usize) {
+    (100, 2000)
 }
 
 fn build_poly_string(vertices: &[Point]) -> String {
@@ -247,7 +245,10 @@ out body;
     let vertices = &bounds.vertices;
     let mut routes: Vec<TransitRoute> = Vec::new();
 
-    const SNAP_THRESHOLD: f64 = 1e-6;
+    // Threshold for connecting adjacent way endpoints (squared degrees).
+    // Same OSM node → dist_sq = 0. Parallel tracks 3–5 m apart → dist_sq ≈ 2e-9.
+    // 1e-10 accepts only genuine node-sharing connections.
+    const SNAP_THRESHOLD: f64 = 1e-10;
     fn dist_sq(a: &Point, b: &Point) -> f64 {
         (a.lat - b.lat).powi(2) + (a.lng - b.lng).powi(2)
     }
@@ -307,46 +308,72 @@ out body;
 
         if in_boundary_stops.len() < 2 { continue; }
 
-        // Build route geometry from inline way geometry (no node-lookup needed).
+        // Collect track-only way geometries, clipped to the boundary.
+        // Ways entirely outside the boundary (e.g. tracks in another country)
+        // are dropped so routes don't draw lines over the ocean.
+        let track_roles = ["", "forward", "backward", "route"];
+        let mut raw: Vec<Vec<Point>> = relation.members.iter()
+            .filter(|m| m.member_type == "way" && track_roles.contains(&m.role.as_str()))
+            .filter(|m| !m.geometry.is_empty())
+            .filter_map(|m| {
+                let pts: Vec<Point> = m.geometry.iter()
+                    .map(|g| Point { lat: round5(g.lat), lng: round5(g.lon) })
+                    .collect();
+                // Drop the way entirely if no point falls inside the boundary.
+                if pts.iter().any(|p| point_in_polygon(p, vertices)) {
+                    Some(pts)
+                } else {
+                    None
+                }
+            })
+            .collect();
+
+        // Chain-building: repeatedly attach any remaining segment that shares an
+        // endpoint with either end of the current chain (reversing if needed).
+        // This handles out-of-order and reversed way members without zigzagging.
         let mut segments: Vec<Vec<Point>> = Vec::new();
-        let mut current: Vec<Point> = Vec::new();
+        while !raw.is_empty() {
+            let mut chain = raw.remove(0);
+            let mut progress = true;
+            while progress {
+                progress = false;
+                let mut i = 0;
+                while i < raw.len() {
+                    let seg_first = raw[i].first().unwrap().clone();
+                    let seg_last  = raw[i].last().unwrap().clone();
+                    let chain_end   = chain.last().unwrap().clone();
+                    let chain_start = chain.first().unwrap().clone();
 
-        for member in relation.members.iter().filter(|m| m.member_type == "way") {
-            if member.geometry.is_empty() { continue; }
-
-            let mut seg: Vec<Point> = member
-                .geometry.iter()
-                .map(|g| Point { lat: round5(g.lat), lng: round5(g.lon) })
-                .collect();
-
-            if current.is_empty() {
-                current = seg;
-                continue;
-            }
-
-            let last = current.last().unwrap().clone();
-            let d_fwd = dist_sq(&last, seg.first().unwrap());
-            let d_rev = dist_sq(&last, seg.last().unwrap());
-
-            if d_fwd <= d_rev {
-                if d_fwd < SNAP_THRESHOLD {
-                    current.extend_from_slice(&seg[1..]);
-                } else {
-                    segments.push(std::mem::take(&mut current));
-                    current = seg;
+                    if dist_sq(&chain_end, &seg_first) < SNAP_THRESHOLD {
+                        // seg attaches forward to chain end
+                        let seg = raw.remove(i);
+                        chain.extend_from_slice(&seg[1..]);
+                    } else if dist_sq(&chain_end, &seg_last) < SNAP_THRESHOLD {
+                        // seg attaches reversed to chain end
+                        let mut seg = raw.remove(i);
+                        seg.reverse();
+                        chain.extend_from_slice(&seg[1..]);
+                    } else if dist_sq(&chain_start, &seg_last) < SNAP_THRESHOLD {
+                        // seg prepends forward to chain start
+                        let seg = raw.remove(i);
+                        let mut new_chain = seg;
+                        new_chain.extend_from_slice(&chain[1..]);
+                        chain = new_chain;
+                    } else if dist_sq(&chain_start, &seg_first) < SNAP_THRESHOLD {
+                        // seg prepends reversed to chain start
+                        let mut seg = raw.remove(i);
+                        seg.reverse();
+                        seg.extend_from_slice(&chain[1..]);
+                        chain = seg;
+                    } else {
+                        i += 1;
+                        continue;
+                    }
+                    progress = true;
                 }
-            } else {
-                seg.reverse();
-                let d_flip = dist_sq(&last, seg.first().unwrap());
-                if d_flip < SNAP_THRESHOLD {
-                    current.extend_from_slice(&seg[1..]);
-                } else {
-                    segments.push(std::mem::take(&mut current));
-                    current = seg;
-                }
             }
+            segments.push(chain);
         }
-        if !current.is_empty() { segments.push(current); }
 
         let (max_segs, max_pts) = geometry_limits(size);
         segments.truncate(max_segs);
@@ -366,5 +393,34 @@ out body;
         });
     }
 
-    Ok(routes)
+    // Deduplicate bidirectional routes: OSM has separate relations for each
+    // direction of the same service. Merge them by (name, route_type): keep
+    // the combined stop list and all waypoints from both directions.
+    let mut seen: HashMap<(String, String), usize> = HashMap::new();
+    let mut merged: Vec<TransitRoute> = Vec::new();
+    for route in routes {
+        // Normalise semicolon-separated refs so "100;101" and "101;100" merge.
+        let mut parts: Vec<&str> = route.name.split(';').map(str::trim).collect();
+        parts.sort_unstable();
+        let canonical_name = parts.join(";");
+        let key = (canonical_name, format!("{:?}", route.route_type));
+        if let Some(&idx) = seen.get(&key) {
+            // Append this direction's waypoints and any new stops.
+            let existing = &mut merged[idx];
+            existing.waypoints.extend(route.waypoints);
+            for stop in route.stops {
+                let already = existing.stops.iter().any(|s| {
+                    (s.lat - stop.lat).abs() < 0.001 && (s.lng - stop.lng).abs() < 0.001
+                });
+                if !already {
+                    existing.stops.push(stop);
+                }
+            }
+        } else {
+            seen.insert(key, merged.len());
+            merged.push(route);
+        }
+    }
+
+    Ok(merged)
 }

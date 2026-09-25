@@ -161,6 +161,18 @@ pub fn EditMapTransit(id: Uuid) -> Element {
         transit_eval.set(Some(eval));
     });
 
+    let clear_transit_fn = move |_: MouseEvent| {
+        transit_error.set(None);
+        spawn(async move {
+            if let Err(e) = save_map_transit(id, SaveTransitRequest { routes: vec![] }).await {
+                transit_error.set(Some(format!("Could not clear transit: {e}")));
+                return;
+            }
+            transit_routes.set(vec![]);
+            route_selected.set(vec![]);
+        });
+    };
+
     let fetch_transit_fn = move |_| {
         if *transit_loading.read() {
             return;
@@ -283,6 +295,13 @@ pub fn EditMapTransit(id: Uuid) -> Element {
                                 } else {
                                     "Fetch Transit Routes"
                                 }
+                            }
+                            button {
+                                r#type: "button",
+                                class: "btn btn--ghost",
+                                disabled: !has_routes || *transit_loading.read(),
+                                onclick: clear_transit_fn,
+                                "Clear"
                             }
                         }
 
