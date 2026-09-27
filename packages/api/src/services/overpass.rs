@@ -253,6 +253,16 @@ out body;
         (a.lat - b.lat).powi(2) + (a.lng - b.lng).powi(2)
     }
 
+    /// Squared distance in km². Corrects for longitude compression — plain
+    /// squared-degree distance under-reaches east-west (at lat 45 a "5 km"
+    /// radius is only 3.5 km wide), silently rejecting stations that are in range.
+    fn dist_km_sq(a: &Point, b: &Point) -> f64 {
+        let mid_lat = ((a.lat + b.lat) / 2.0).to_radians();
+        let dlat = (a.lat - b.lat) * 111.32;
+        let dlng = (a.lng - b.lng) * 111.32 * mid_lat.cos();
+        dlat * dlat + dlng * dlng
+    }
+
     let stop_roles = [
         "stop", "stop_entry_only", "stop_exit_only",
         "platform", "platform_entry_only", "platform_exit_only",
@@ -375,11 +385,70 @@ out body;
             segments.push(chain);
         }
 
+        // Trim each chain back to its outermost station so track does not run on
+        // past the last stop in the area. A chain end that abuts another chain of
+        // the same route is a continuation, not a terminus — trimming it back to
+        // the last station would punch a hole mid-route (EC 85 is split into two
+        // chains at Bologna, and trimming both lost the Bologna–Verona leg).
+        const STOP_NEAR_KM_SQ: f64 = 25.0; // station within 5 km counts as on-chain
+        const JOIN_KM_SQ: f64 = 4.0; // chain ends within 2 km are the same route
+
         let (max_segs, max_pts) = geometry_limits(size);
         segments.truncate(max_segs);
+
+        let chain_ends: Vec<(Point, Point)> = segments
+            .iter()
+            .map(|c| (c.first().unwrap().clone(), c.last().unwrap().clone()))
+            .collect();
+        let joins_another = |idx: usize, pt: &Point| -> bool {
+            chain_ends.iter().enumerate().any(|(j, (start, end))| {
+                j != idx
+                    && (dist_km_sq(pt, start) < JOIN_KM_SQ || dist_km_sq(pt, end) < JOIN_KM_SQ)
+            })
+        };
+
         let waypoints: Vec<Vec<Point>> = segments
-            .into_iter()
-            .map(|seg| thin_segment(seg, max_pts))
+            .iter()
+            .enumerate()
+            .filter_map(|(ci, chain)| {
+                let head_joins = joins_another(ci, chain.first().unwrap());
+                let tail_joins = joins_another(ci, chain.last().unwrap());
+
+                let indices: Vec<usize> = in_boundary_stops
+                    .iter()
+                    .filter_map(|stop| {
+                        let sp = Point { lat: stop.lat, lng: stop.lng };
+                        chain
+                            .iter()
+                            .enumerate()
+                            .map(|(i, pt)| (i, dist_km_sq(pt, &sp)))
+                            .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap())
+                            .filter(|(_, d)| *d < STOP_NEAR_KM_SQ)
+                            .map(|(i, _)| i)
+                    })
+                    .collect();
+
+                let (first, last) = if indices.is_empty() {
+                    // No station on this chain: keep it only if it bridges two others.
+                    if head_joins && tail_joins {
+                        (0, chain.len() - 1)
+                    } else {
+                        return None;
+                    }
+                } else {
+                    let lo = if head_joins { 0 } else { *indices.iter().min().unwrap() };
+                    let hi = if tail_joins {
+                        chain.len() - 1
+                    } else {
+                        *indices.iter().max().unwrap()
+                    };
+                    (lo, hi)
+                };
+                if last <= first {
+                    return None;
+                }
+                Some(thin_segment(chain[first..=last].to_vec(), max_pts))
+            })
             .collect();
 
         routes.push(TransitRoute {
@@ -394,16 +463,26 @@ out body;
     }
 
     // Deduplicate bidirectional routes: OSM has separate relations for each
-    // direction of the same service. Merge them by (name, route_type): keep
-    // the combined stop list and all waypoints from both directions.
-    let mut seen: HashMap<(String, String), usize> = HashMap::new();
+    // direction of the same service. The key includes the route's terminus pair,
+    // stored order-independently so A->B matches its B->A counterpart while
+    // unrelated lines stay apart. Name and type alone are not enough: many
+    // Italian regionals share ref="R" (just "Regionale"), which would otherwise
+    // collapse dozens of unrelated lines into a single route.
+    // Termini are rounded to ~1.1 km so that opposite directions calling at
+    // separate platform nodes of the same station still match.
+    let terminus =
+        |s: &TransitStop| ((s.lat * 100.0).round() as i64, (s.lng * 100.0).round() as i64);
+    let mut seen: HashMap<(String, String, (i64, i64), (i64, i64)), usize> = HashMap::new();
     let mut merged: Vec<TransitRoute> = Vec::new();
     for route in routes {
         // Normalise semicolon-separated refs so "100;101" and "101;100" merge.
         let mut parts: Vec<&str> = route.name.split(';').map(str::trim).collect();
         parts.sort_unstable();
         let canonical_name = parts.join(";");
-        let key = (canonical_name, format!("{:?}", route.route_type));
+        // Guaranteed >=2 stops by the in_boundary_stops filter above.
+        let (a, b) = (terminus(&route.stops[0]), terminus(route.stops.last().unwrap()));
+        let (t1, t2) = if a <= b { (a, b) } else { (b, a) };
+        let key = (canonical_name, format!("{:?}", route.route_type), t1, t2);
         if let Some(&idx) = seen.get(&key) {
             // Append this direction's waypoints and any new stops.
             let existing = &mut merged[idx];
