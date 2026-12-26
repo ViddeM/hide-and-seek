@@ -19,16 +19,57 @@ pub fn GameView(game: GameResponse, map: MapDetailResponse) -> Element {
     let mut show_add = use_signal(|| false);
     let mut load_error = use_signal(|| None::<String>);
     let mut transit: Signal<Option<TransitData>> = use_signal(|| None);
+    let mut panel_hidden = use_signal(|| false);
 
-    let zones_res = use_resource(move || api::endpoints::exclusion_zone::list_game_exclusion_zones(game.game_id));
+    // Leaflet does not automatically detect containing-element size changes.
+    use_effect(move || {
+        spawn(async move {
+                let mut eval = document::eval(
+                    r#"(function() {
+                        var handle = document.querySelector('.seeker-view__sheet-handle');
+                        if (!handle || handle.dataset.swipeReady) return null;
+                        handle.dataset.swipeReady = 'true';
+                        var touchStartY = null;
+                        handle.addEventListener('touchstart', function(event) {
+                            touchStartY = event.touches[0].clientY;
+                        }, {passive: true});
+                        handle.addEventListener('touchcancel', function() {
+                            touchStartY = null;
+                        }, {passive: true});
+                        handle.addEventListener('touchend', function(event) {
+                            if (touchStartY === null) return;
+                            var deltaY = event.changedTouches[0].clientY - touchStartY;
+                            touchStartY = null;
+                            if (Math.abs(deltaY) >= 40) dioxus.send(deltaY < 0 ? {direction: 'up'} : {direction: 'down'});
+                        }, {passive: true});
+                    })()"#,
+                );
+                while let Ok(swipe) = eval.recv::<serde_json::Value>().await {
+                    panel_hidden.set(swipe["direction"] != "up");
+                }
+            });
+        panel_hidden();
+        let _ = document::eval(
+            r#"(function() {
+                if (window._hideseekMap) {
+                    setTimeout(function() { window._hideseekMap.invalidateSize(); }, 300);
+                }
+            })()"#,
+        );
+    });
+
+    let zones_res = use_resource(move || {
+        api::endpoints::exclusion_zone::list_game_exclusion_zones(game.game_id)
+    });
     let transit_res = use_resource(move || api::endpoints::maps::get_transit(map.id));
 
-    use_effect(move || {
-        match &*zones_res.read() {
-            Some(Ok(loaded)) => { zones.set(loaded.clone()); load_error.set(None); }
-            Some(Err(e)) => load_error.set(Some(e.to_string())),
-            None => {}
+    use_effect(move || match &*zones_res.read() {
+        Some(Ok(loaded)) => {
+            zones.set(loaded.clone());
+            load_error.set(None);
         }
+        Some(Err(e)) => load_error.set(Some(e.to_string())),
+        None => {}
     });
 
     use_effect(move || {
@@ -55,7 +96,14 @@ pub fn GameView(game: GameResponse, map: MapDetailResponse) -> Element {
     });
 
     rsx! {
-        div { class: "seeker-view",
+        div {
+            class: "seeker-view",
+            tabindex: "-1",
+            onkeydown: move |event| {
+                if event.key() == Key::Escape {
+                    panel_hidden.set(true);
+                }
+            },
             div { class: "seeker-view__map",
                 crate::MapView {
                     boundary: map.boundary.clone(),
@@ -64,8 +112,27 @@ pub fn GameView(game: GameResponse, map: MapDetailResponse) -> Element {
                 }
             }
 
-            div { class: "seeker-view__panel",
-                h2 { "Exclusion Zones" }
+            div {
+                id: "game-questions-panel",
+                class: if panel_hidden() {
+                    "seeker-view__panel seeker-view__panel--hidden"
+                } else {
+                    "seeker-view__panel"
+                },
+                button {
+                    r#type: "button",
+                    class: "seeker-view__sheet-handle",
+                    aria_label: if panel_hidden() { "Show questions menu" } else { "Hide questions menu" },
+                    aria_controls: "game-questions-panel",
+                    aria_expanded: !panel_hidden(),
+                    onclick: move |_| panel_hidden.set(!panel_hidden()),
+                    if panel_hidden() {
+                        "↑ Show questions"
+                    } else {
+                        "↓ Hide questions"
+                    }
+                }
+                h2 { "Questions / Exclusion Zones" }
 
                 if let Some(msg) = load_error.read().as_ref() {
                     p { class: "form-error", "{msg}" }
