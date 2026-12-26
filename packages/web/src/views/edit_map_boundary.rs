@@ -62,7 +62,6 @@ pub fn EditMapBoundary(id: Uuid) -> Element {
         }
         Some(Ok(map)) => {
             let map_name = map.name.clone();
-            let pts = boundary.read().clone();
 
             rsx! {
                 main { class: "wizard-page",
@@ -74,38 +73,6 @@ pub fn EditMapBoundary(id: Uuid) -> Element {
                                 p { class: "wizard-hint",
                                     "Click on the map to add boundary points. "
                                     "Drag existing points to reposition them. At least 3 required."
-                                }
-
-                                if pts.is_empty() {
-                                    p { class: "boundary-editor__hint", "No points yet." }
-                                } else {
-                                    p { class: "boundary-editor__hint",
-                                        "{pts.len()} waypoint(s)"
-                                        if pts.len() >= 3 { " — polygon ready ✓" }
-                                        else { " — need at least 3" }
-                                    }
-                                    ul { class: "waypoints-list",
-                                        for (i, pt) in pts.iter().enumerate() {
-                                            {
-                                                let lat = pt.lat;
-                                                let lng = pt.lng;
-                                                rsx! {
-                                                    li { class: "waypoint-item", key: "{i}",
-                                                        span { class: "waypoint-item__num", "{i+1}" }
-                                                        span { class: "waypoint-item__coords",
-                                                            "{lat:.4}, {lng:.4}"
-                                                        }
-                                                        button {
-                                                            r#type: "button",
-                                                            class: "waypoint-item__remove",
-                                                            onclick: move |_| { boundary.write().remove(i); },
-                                                            "×"
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
                                 }
 
                                 if let Some(msg) = error.read().as_ref() {
@@ -133,7 +100,7 @@ pub fn EditMapBoundary(id: Uuid) -> Element {
                         div { class: "wizard-right",
                             ui::BoundaryMapEditor {
                                 boundary,
-                                show_waypoints: false,
+                                show_waypoints: true,
                                 readonly: false,
                                 auto_zoom: true,
                             }
