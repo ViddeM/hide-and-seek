@@ -64,31 +64,23 @@ pub fn BoundaryMapEditor(
                     })()
                 "#,
                 );
-                loop {
-                    match eval.recv::<serde_json::Value>().await {
-                        Ok(val) => {
-                            match val.get("t").and_then(|t| t.as_str()) {
-                                Some("c") => {
-                                    let lat = val["lat"].as_f64().unwrap_or(0.0);
-                                    let lng = val["lng"].as_f64().unwrap_or(0.0);
-                                    boundary.write().push(Point { lat, lng });
-                                }
-                                Some("d") => {
-                                    let i = val["i"].as_u64().unwrap_or(0) as usize;
-                                    let lat = val["lat"].as_f64().unwrap_or(0.0);
-                                    let lng = val["lng"].as_f64().unwrap_or(0.0);
-                                    let mut b = boundary.write();
-                                    if let Some(pt) = b.get_mut(i) {
-                                        pt.lat = lat;
-                                        pt.lng = lng;
-                                    }
-                                }
-                                _ => {}
-                            }
+                while let Ok(val) = eval.recv::<serde_json::Value>().await {
+                    if val.get("t").and_then(|t| t.as_str()) == Some("c") {
+                        let lat = val["lat"].as_f64().unwrap_or(0.0);
+                        let lng = val["lng"].as_f64().unwrap_or(0.0);
+                        boundary.write().push(Point { lat, lng });
+                    } else if val.get("t").and_then(|t| t.as_str()) == Some("d") {
+                        let i = val["i"].as_u64().unwrap_or(0) as usize;
+                        let lat = val["lat"].as_f64().unwrap_or(0.0);
+                        let lng = val["lng"].as_f64().unwrap_or(0.0);
+                        let mut b = boundary.write();
+                        if let Some(pt) = b.get_mut(i) {
+                            pt.lat = lat;
+                            pt.lng = lng;
                         }
-                        Err(_) => break,
                     }
                 }
+
             });
         }
     });

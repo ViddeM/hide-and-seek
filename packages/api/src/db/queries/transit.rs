@@ -41,7 +41,7 @@ pub async fn insert_transit_data(
         .bind(map_id)
         .bind(&route.name)
         .bind(&route.long_name)
-        .bind(&route.route_type)
+        .bind(route.route_type)
         .bind(&route.color)
         .bind(&shape_json)
         .execute(pool)

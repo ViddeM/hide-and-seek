@@ -6,7 +6,6 @@ use api::{
     },
 };
 use dioxus::prelude::*;
-use uuid::Uuid;
 
 const LEAFLET_CSS: Asset = asset!("/assets/leaflet.css");
 const LEAFLET_JS: Asset = asset!("/assets/leaflet.js");
@@ -22,16 +21,6 @@ function _circleRing(lat,lng,r,n){
         pts.push([lat+dlat,lng+dlng]);
     }
     return pts;
-}
-"#;
-
-/// Restore all zones to their base style (called before applying a highlight).
-pub const RESTORE_ZONES_FN: &str = r#"
-function _restoreZones(){
-    var z=window._hideseekZones||{};
-    Object.keys(z).forEach(function(id){
-        z[id].setStyle({fillColor:'#1e1e50',fillOpacity:1,stroke:false});
-    });
 }
 "#;
 
@@ -224,36 +213,4 @@ pub fn MapView(
             style: "width:100%;height:100%;min-height:300px;"
         }
     }
-}
-
-/// Highlight one zone by id (pass empty string to clear all highlights).
-pub fn js_highlight_zone(zone_id: Option<Uuid>) -> String {
-    let id_str = zone_id.map(|id| id.to_string()).unwrap_or_default();
-    format!(
-        r#"(function(){{
-            {restore}
-            var tid='{id}';
-            var z=window._hideseekZones||{{}};
-            if(tid&&z[tid]){{
-                z[tid].setStyle({{color:'#e67e22',fillColor:'#e67e22',fillOpacity:1,weight:3,stroke:true}});
-                z[tid].bringToFront();
-            }}
-        }})()"#,
-        restore = RESTORE_ZONES_FN,
-        id = id_str,
-    )
-}
-
-/// Remove a zone from the Leaflet map.
-#[allow(dead_code)]
-pub fn js_remove_zone(zone_id: Uuid) -> String {
-    format!(
-        "(function(){{\
-            var z=window._hideseekZones;\
-            if(z&&z['{id}']){{window._hideseekMap.removeLayer(z['{id}']);delete z['{id}'];}}\
-            var meta=window._hideseekZoneMeta;\
-            if(meta){{delete meta['{id}'];}}\
-        }})();",
-        id = zone_id,
-    )
 }

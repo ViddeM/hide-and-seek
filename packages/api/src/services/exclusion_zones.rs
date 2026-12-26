@@ -49,20 +49,20 @@ pub async fn create_exclusion_zone(
     let area_id = match &area {
         Area::Circle(c) => {
             let circle_id = queries::exclusion_zones::insert_circle(
-                &mut *tx,
+                &mut tx,
                 c.center.lat,
                 c.center.lng,
                 c.radius as i32,
             )
             .await
             .map_err(AppError::from)?;
-            queries::exclusion_zones::insert_area_for_circle(&mut *tx, circle_id)
+            queries::exclusion_zones::insert_area_for_circle(&mut tx, circle_id)
                 .await
                 .map_err(AppError::from)?
         }
         Area::Line(l) => {
             let line_id = queries::exclusion_zones::insert_line(
-                &mut *tx,
+                &mut tx,
                 l.start.lat,
                 l.start.lng,
                 l.end.lat,
@@ -70,25 +70,25 @@ pub async fn create_exclusion_zone(
             )
             .await
             .map_err(AppError::from)?;
-            queries::exclusion_zones::insert_area_for_line(&mut *tx, line_id)
+            queries::exclusion_zones::insert_area_for_line(&mut tx, line_id)
                 .await
                 .map_err(AppError::from)?
         }
         Area::Polygon(p) => {
-            let polygon_id = queries::maps::insert_polygon(&mut *tx)
+            let polygon_id = queries::maps::insert_polygon(&mut tx)
                 .await
                 .map_err(AppError::from)?;
-            queries::maps::insert_polygon_points(&mut *tx, polygon_id, &p.vertices)
+            queries::maps::insert_polygon_points(&mut tx, polygon_id, &p.vertices)
                 .await
                 .map_err(AppError::from)?;
-            queries::exclusion_zones::insert_area_for_polygon(&mut *tx, polygon_id)
+            queries::exclusion_zones::insert_area_for_polygon(&mut tx, polygon_id)
                 .await
                 .map_err(AppError::from)?
         }
     };
 
     let zone_id = queries::exclusion_zones::insert_exclusion_zone(
-        &mut *tx,
+        &mut tx,
         game_id,
         area_id,
         exclude_outside,
@@ -118,24 +118,24 @@ pub async fn remove_exclusion_zone(
 
     let mut tx = pool.begin().await.map_err(AppError::from)?;
 
-    queries::exclusion_zones::delete_exclusion_zone(&mut *tx, zone_id)
+    queries::exclusion_zones::delete_exclusion_zone(&mut tx, zone_id)
         .await
         .map_err(AppError::from)?;
 
-    queries::exclusion_zones::delete_area(&mut *tx, row.area_id)
+    queries::exclusion_zones::delete_area(&mut tx, row.area_id)
         .await
         .map_err(AppError::from)?;
 
     if let Some(line_id) = row.line_id {
-        queries::exclusion_zones::delete_line(&mut *tx, line_id)
+        queries::exclusion_zones::delete_line(&mut tx, line_id)
             .await
             .map_err(AppError::from)?;
     } else if let Some(circle_id) = row.circle_id {
-        queries::exclusion_zones::delete_circle(&mut *tx, circle_id)
+        queries::exclusion_zones::delete_circle(&mut tx, circle_id)
             .await
             .map_err(AppError::from)?;
     } else if let Some(polygon_id) = row.polygon_id {
-        queries::exclusion_zones::delete_polygon(&mut *tx, polygon_id)
+        queries::exclusion_zones::delete_polygon(&mut tx, polygon_id)
             .await
             .map_err(AppError::from)?;
     }

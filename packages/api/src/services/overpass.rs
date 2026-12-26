@@ -70,10 +70,10 @@ fn thin_segment(seg: Vec<Point>, max_pts: usize) -> Vec<Point> {
     }
     let step = (seg.len() as f64 / max_pts as f64).ceil() as usize;
     let mut out: Vec<Point> = seg.iter().step_by(step).cloned().collect();
-    if let Some(last) = seg.last() {
-        if out.last() != Some(last) {
-            out.push(last.clone());
-        }
+    if let Some(last) = seg.last()
+        && out.last() != Some(last)
+    {
+        out.push(last.clone());
     }
     out
 }
@@ -123,7 +123,8 @@ enum Element {
     Node(NodeElement),
     Relation(RelationElement),
     // `out geom` never emits top-level Way elements; ignore any that appear
-    Way(serde_json::Value),
+    #[serde(other)]
+    Way,
 }
 
 #[derive(Debug, Deserialize)]
@@ -238,7 +239,7 @@ out body;
         match element {
             Element::Node(n) => { stop_nodes.insert(n.id, n); }
             Element::Relation(r) => relations.push(r),
-            Element::Way(_) => {}
+            Element::Way => {}
         }
     }
 
@@ -472,7 +473,8 @@ out body;
     // separate platform nodes of the same station still match.
     let terminus =
         |s: &TransitStop| ((s.lat * 100.0).round() as i64, (s.lng * 100.0).round() as i64);
-    let mut seen: HashMap<(String, String, (i64, i64), (i64, i64)), usize> = HashMap::new();
+    type RouteKey = (String, String, (i64, i64), (i64, i64));
+    let mut seen: HashMap<RouteKey, usize> = HashMap::new();
     let mut merged: Vec<TransitRoute> = Vec::new();
     for route in routes {
         // Normalise semicolon-separated refs so "100;101" and "101;100" merge.

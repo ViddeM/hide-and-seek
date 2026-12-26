@@ -101,11 +101,11 @@ pub fn RadarExplorer(
                     });
                 })()"#,
             );
-            if let Ok(pt) = eval.recv::<[f64; 2]>().await {
-                if *picking_center.read() {
-                    center.set(Some(pt));
-                    picking_center.set(false);
-                }
+            if let Ok(pt) = eval.recv::<[f64; 2]>().await
+                && *picking_center.read()
+            {
+                center.set(Some(pt));
+                picking_center.set(false);
             }
         });
     };

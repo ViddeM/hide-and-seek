@@ -3,7 +3,7 @@ use api::{
         game::{CreateGameRequest, CreateGameResponse},
         maps::MapSummary,
     },
-    types::{map_size::MapSize, map_status::MapStatus},
+    types::map_status::MapStatus,
 };
 use dioxus::prelude::*;
 use uuid::Uuid;
@@ -14,7 +14,7 @@ pub fn HostSetupForm(
     on_create_map: EventHandler<()>,
     on_continue_draft: EventHandler<Uuid>,
 ) -> Element {
-    let mut maps = use_resource(api::endpoints::maps::list_maps);
+    let maps = use_resource(api::endpoints::maps::list_maps);
 
     let mut host_name = use_signal(String::new);
     let mut selected_map = use_signal(|| None::<Uuid>);

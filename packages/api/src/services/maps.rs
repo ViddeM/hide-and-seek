@@ -96,24 +96,23 @@ pub async fn create_map(
 ) -> Result<MapSummary, AppError> {
     let mut tx = pool.begin().await.map_err(AppError::from)?;
 
-    let polygon_id = queries::maps::insert_polygon(&mut *tx)
+    let polygon_id = queries::maps::insert_polygon(&mut tx)
         .await
         .map_err(AppError::from)?;
 
-    queries::maps::insert_polygon_points(&mut *tx, polygon_id, &bounds.vertices)
+    queries::maps::insert_polygon_points(&mut tx, polygon_id, &bounds.vertices)
         .await
         .map_err(AppError::from)?;
 
-    let map_id = queries::maps::insert_map(&mut *tx, &name, size, polygon_id)
+    let map_id = queries::maps::insert_map(&mut tx, &name, size, polygon_id)
         .await
         .map_err(AppError::from)?;
 
     tx.commit().await.map_err(AppError::from)?;
 
-    if !transit_routes.is_empty() {
-        if let Err(e) = queries::transit::insert_transit_data(pool, map_id, &transit_routes).await {
-            tracing::warn!("Failed to store transit data for map {map_id}: {e}");
-        }
+    if !transit_routes.is_empty()
+        && let Err(e) = queries::transit::insert_transit_data(pool, map_id, &transit_routes).await {
+        tracing::warn!("Failed to store transit data for map {map_id}: {e}");
     }
 
     Ok(MapSummary { id: map_id, name, size, status: MapStatus::Complete })
