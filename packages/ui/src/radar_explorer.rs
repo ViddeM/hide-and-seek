@@ -20,14 +20,14 @@ pub fn RadarExplorer(
     let mut expanded = use_signal(|| false);
     let mut center: Signal<Option<[f64; 2]>> = use_signal(|| None);
     let mut radius_km = use_signal(|| 5.0f64);
-    // true  = Yes: hider IS inside → shade outside the circle
-    // false = No:  hider NOT inside → shade the circle itself
+    // true  = Hit: hider IS inside → shade outside the circle
+    // false = Miss: hider NOT inside → shade the circle itself
     let mut is_yes = use_signal(|| false);
     let mut adding = use_signal(|| false);
     let mut error: Signal<Option<String>> = use_signal(|| None);
     let mut picking_center = use_signal(|| false);
 
-    // Redraw preview whenever center, radius, or Yes/No changes
+    // Redraw preview whenever center, radius, or Hit/Miss changes
     use_effect(move || {
         let c = *center.read();
         let r_m = *radius_km.read() * 1000.0;
@@ -173,7 +173,7 @@ pub fn RadarExplorer(
                             },
                             r#type: "button",
                             onclick: move |_| is_yes.set(false),
-                            "No"
+                            "Miss"
                         }
                         button {
                             class: if *is_yes.read() {
@@ -183,15 +183,15 @@ pub fn RadarExplorer(
                             },
                             r#type: "button",
                             onclick: move |_| is_yes.set(true),
-                            "Yes"
+                            "Hit"
                         }
                     }
 
                     p { class: "radar-explorer__impact",
                         if *is_yes.read() {
-                            "Yes → everything outside this circle is excluded."
+                            "Hit → everything outside this circle is excluded."
                         } else {
-                            "No → this circle is excluded."
+                            "Miss → this circle is excluded."
                         }
                     }
 
@@ -208,7 +208,7 @@ pub fn RadarExplorer(
                                     let yes = *is_yes.read();
                                     adding.set(true);
                                     error.set(None);
-                                    let label = if yes { "Radar: Yes" } else { "Radar: No" };
+                                    let label = if yes { "Radar: Hit" } else { "Radar: Miss" };
                                     let req = AddZoneRequest {
                                         area: Area::Circle(Circle { center: Point { lat, lng }, radius: r_m as f64 }),
                                         exclude_outside: yes,
@@ -219,7 +219,7 @@ pub fn RadarExplorer(
                                             Ok(zone) => {
                                                 adding.set(false);
                                                 // Reset only center so the next question can
-                                                // reuse the same radius / Yes-No setting
+                                                // reuse the same radius / Hit-Miss setting
                                                 center.set(None);
                                                 on_zone_added.call(zone);
                                             }
